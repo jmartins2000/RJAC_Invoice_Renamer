@@ -182,6 +182,15 @@ export function Folder({ path, go }) {
     if (!r) return;
     if (r.error) toast(r.error, "warn"); else { toast(t("Receipts folder changed.")); go("folder", r.path); }
   };
+  const changeType = async (id) => {
+    if (id === info.doc_type) return;
+    const name = (info.doc_types.find((x) => x.id === id) || {}).name;
+    if (rows.length && !(await confirmBox({ title: t("Change the type to \"{name}\"?", { name }), ok: t("Change"),
+      text: t("The documents of this client will be read again as this type the next time you open the review (Gemini cost).") }))) return;
+    setInfo(await api.set_client_type(path, id));
+    api.read_button(path).then(setButton);
+    if (period) api.folder_rows(path, period.start, period.end).then(setData);
+  };
   const remove = async () => {
     if (await confirmBox({ title: t("Delete {name}?", { name: info.name }), ok: t("Delete client"), danger: true,
       text: t("This removes the client from the app with everything the app keeps about it: invoices as read, runs, imported e-Fatura data and codes.\n\nThe files in the folder are NOT deleted or changed.\n\nIf you add the folder again, its invoices are read again (Gemini cost).") })) {
@@ -199,7 +208,7 @@ export function Folder({ path, go }) {
       <div class="folder-main">
         <div class="table-head">
           <${PeriodMenu} periods=${info.periods} custom=${info.custom} value=${period} onChange=${setPeriod} />
-          <span class="muted">${data ? `${tn(rows.length, "{n} invoice", "{n} invoices")} · ${t("total")} ${money(data.total)}` : ""}</span>
+          <span class="muted">${data ? `${info.invoice ? tn(rows.length, "{n} invoice", "{n} invoices") : tn(rows.length, "{n} document", "{n} documents")} · ${t("total")} ${money(data.total)}` : ""}</span>
         </div>
         ${button.new > 0 && html`<div class="new-files">
           <span><b>${tn(button.new, "{n} file not read yet", "{n} files not read yet")}</b> ${t("in this folder (in red below).")}</span>
@@ -215,6 +224,9 @@ export function Folder({ path, go }) {
         <p class="client-name"><b>${info.name}</b>${info.nif && html`<span class="muted"> · NIF ${info.nif}</span>`}</p>
         <button class="link" onClick=${() => setEditing(true)}>${t("Edit name and NIF")}</button>
         <div class="divider"></div>
+        <div class="eyebrow">${t("Type of documents")}</div>
+        <${Menu} width="100%" value=${info.doc_type} options=${info.doc_types.map((x) => ({ value: x.id, label: x.name }))} onChange=${changeType} />
+        <div class="divider"></div>
         <div class="eyebrow">${t("Receipts folder")}</div>
         <p class="break">${info.where}</p>
         <button class="link" onClick=${changeFolder}>${t("Change")}</button>
@@ -226,15 +238,15 @@ export function Folder({ path, go }) {
         <div class="divider"></div>
         <div class="eyebrow">${t("Filename & fields")}</div>
         <p class="mono green">${info.example}</p>
-        <button class="link" onClick=${() => go("fields", { back: ["folder", path] })}>${t("Customize")}</button>
+        <button class="link" onClick=${() => go("fields", { back: ["folder", path], type: info.doc_type })}>${t("Customize")}</button>
         <div class="divider"></div>
         <div class="eyebrow">${t("Renamed files go to")}</div>
         <p class="break">${info.dest_label}</p>
         <button class="link" onClick=${changeDest}>${t("Change")}</button>
-        <div class="divider"></div>
+        ${info.invoice && html`<div class="divider"></div>
         <div class="eyebrow">e-Fatura</div>
         <p class="muted">${info.efatura ? tn(info.efatura, "{n} invoice imported from the portal", "{n} invoices imported from the portal") : t("Compare with the AT's list to find missing receipts.")}</p>
-        <button class="link" onClick=${() => go("efatura", path)}>${t("Compare with e-Fatura")}</button>
+        <button class="link" onClick=${() => go("efatura", path)}>${t("Compare with e-Fatura")}</button>`}
         <button class="btn-quiet" onClick=${remove}>${t("Delete client…")}</button>
       </aside>
     </div>

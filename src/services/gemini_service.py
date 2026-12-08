@@ -25,7 +25,7 @@ def _pricing(model):
 class GeminiService:
     """Extracts invoice fields from PDFs. Thread-safe; tracks token usage for cost display."""
 
-    def __init__(self, api_key, model=None, field_defs=None):
+    def __init__(self, api_key, model=None, field_defs=None, invoice=True, type_name=""):
         self.client = genai.Client(api_key=api_key)
         if not model:
             from src.services import models, settings
@@ -36,8 +36,9 @@ class GeminiService:
         self.thinking = os.environ.get("RJAC_THINKING", "low") if model.startswith("gemini-3") else None
         from src.services import fields as fieldmod
         self.fields = field_defs or fieldmod.load()
-        self.schema = fieldmod.json_schema(self.fields)
-        self.prompt = fieldmod.prompt(self.fields)
+        self.invoice = invoice  # False: another document type (no "is it an invoice?", no QR codes)
+        self.schema = fieldmod.json_schema(self.fields, invoice)
+        self.prompt = fieldmod.prompt(self.fields, invoice, type_name)
         self._lock = threading.Lock()
         self.total_input_tokens = 0
         self.total_output_tokens = 0
@@ -50,8 +51,9 @@ class GeminiService:
                 pdf_bytes = f.read()
             from src.services.file_types import mime_type
             data = self._call_with_retries(pdf_bytes, filename, mime_type(filename))
-            self._apply_qr(file_path, data)
-            if not data.get("is_invoice", True):
+            if self.invoice:
+                self._apply_qr(file_path, data)
+            if self.invoice and not data.get("is_invoice", True):
                 data["warning"] = "This doesn't look like an invoice. Please check the values."
             print(f"[DONE] {filename}")
             return data

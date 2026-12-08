@@ -63,6 +63,8 @@ def _db():
         pcols = {r[1] for r in _conn.execute("PRAGMA table_info(projects)")}
         if "name" not in pcols:  # the client's name as the user calls it (default: folder name)
             _conn.execute("ALTER TABLE projects ADD COLUMN name TEXT")
+        if "doc_type" not in pcols:  # what kind of documents the folder holds (see fields.py); NULL = invoices
+            _conn.execute("ALTER TABLE projects ADD COLUMN doc_type TEXT")
         if "nif" not in pcols:  # the client's NIF (optional; used in e-Fatura workbooks)
             _conn.execute("ALTER TABLE projects ADD COLUMN nif TEXT")
         _conn.commit()
@@ -174,7 +176,7 @@ def projects():
                    "FROM invoices WHERE project IS NOT NULL GROUP BY project")
         db.commit()
         rows = db.execute("""
-            SELECT p.path, p.dest_folder, p.created_at, p.name, p.nif,
+            SELECT p.path, p.dest_folder, p.created_at, p.name, p.nif, p.doc_type,
                    (SELECT COUNT(*) FROM runs r WHERE r.project = p.path) AS runs,
                    (SELECT MAX(started_at) FROM runs r WHERE r.project = p.path) AS last_run,
                    COALESCE((SELECT MAX(updated_at) FROM invoices i WHERE i.project = p.path), p.created_at) AS used
@@ -221,6 +223,19 @@ def move_project(old, new):
         db.execute("UPDATE invoices SET folder=? WHERE project=? AND folder=?", (new, new, old))
         db.execute("UPDATE runs SET project=? WHERE project=?", (new, old))
         db.commit()
+
+
+def set_doc_type(path, type_id):
+    with _lock:
+        _db().execute("UPDATE projects SET doc_type=? WHERE path=?",
+                      (None if not type_id or type_id == "invoice" else type_id, os.path.abspath(path)))
+        _db().commit()
+
+
+def projects_of_type(type_id):
+    with _lock:
+        return [r[0] for r in _db().execute("SELECT path FROM projects WHERE doc_type=? AND COALESCE(hidden,0)=0",
+                                            (type_id,)).fetchall()]
 
 
 def delete_project(path):

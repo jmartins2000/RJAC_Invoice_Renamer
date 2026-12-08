@@ -102,20 +102,145 @@ def make_key(label, existing):
     return key
 
 
-def load():
+# ---------------------------------------------------------------- document types
+# A client's folder holds one type of document. "invoice" is built in (QR codes, e-Fatura); other
+# types are for documents that support accounting entries but aren't invoices (bank notes, …): each
+# has its own fields and filename. Dates and amounts keep the keys "date" and "total_value" in every
+# type, so periods, totals and sorting work the same.
+INVOICE = "invoice"
+BANK = "bank"
+
+
+@dataclass
+class DocType:
+    id: str
+    name: str
+    fields: list
+    separator: str
+    original: bool      # append the original filename
+
+    @property
+    def invoice(self):
+        return self.id == INVOICE
+
+
+def _core(date_help, amount_help):
+    return [FieldDef("date", "Date", date_help, "date", True, True, True, True),
+            FieldDef("total_value", "Amount", amount_help, "number", True, True, True, True)]
+
+
+def bank_fields():
+    return _core('The date of the movement ("Data do Movimento"). If there is none, the date of the document.',
+                 'The amount moved ("Montante", "Montante Debitado", "Montante Creditado", "Valor"), as a positive '
+                 "number.") + [
+        FieldDef("invoice_number", "Document no.",
+                 'The bank document\'s own number ("Nr.Doc.", "Nº de Documento"). Copy it exactly. Not account '
+                 "numbers, IBANs or references of other entities.", "text", True, True, True, False),
+        FieldDef("operation", "Operation",
+                 'The type of operation as printed, e.g. "Débito Directo SEPA", "Transferência a Crédito", '
+                 '"Pagamento de Serviços", "Constituição Dep. Prazo".', "text", True, True, True, False),
+        FieldDef("supplier", "Entity",
+                 "The other party of the movement: the creditor, beneficiary, payer or service entity "
+                 '(e.g. "Nome da Entidade Credora"). Empty if there is none. Never the account holder and never '
+                 "the bank itself.", "text", True, True, True, False),
+        FieldDef("description", "Description",
+                 'The movement\'s description line ("Descritivo do Movimento"), exactly as printed.', "text",
+                 False, False, True, False),
+        FieldDef("bank", "Bank", "The bank that issued the document.", "text", False, False, True, False),
+    ]
+
+
+def blank_fields():
+    """Starting point for a type the user creates: date, amount, number, entity — all editable."""
+    return _core("The date of the document.", "The main amount of the document, as a positive number.") + [
+        FieldDef("invoice_number", "Document no.", "The document's own number or reference. Copy it exactly.",
+                 "text", True, True, True, False),
+        FieldDef("supplier", "Entity", "The entity that issued the document, or that it is about.",
+                 "text", True, True, True, False),
+    ]
+
+
+def _plain_fields(raw):
+    out, seen = [], set()
+    for d in raw or []:
+        try:
+            f = FieldDef(**{k: d[k] for k in FieldDef.__dataclass_fields__ if k in d})
+        except TypeError:
+            continue
+        if f.key not in seen:
+            out.append(f)
+            seen.add(f.key)
+    return out
+
+
+def _stored_types():
+    """{id: dict} of the user's types; the bank type is there from the start."""
     from src.services import settings
-    return from_settings(settings.load().get("fields"))
+    stored = settings.load().get("doc_types")
+    if stored is None:
+        stored = {BANK: {"name": "Bank documents", "fields": to_settings(bank_fields()),
+                         "separator": DEFAULT_SEPARATOR, "original": False}}
+        settings.save(doc_types=stored)
+    return stored
 
 
-def save(fields):
+def get_type(type_id=None):
     from src.services import settings
-    settings.save(fields=to_settings(fields))
+    prefs = settings.load()
+    if type_id and type_id != INVOICE:
+        d = _stored_types().get(type_id)
+        if d:
+            return DocType(type_id, d.get("name") or type_id, _plain_fields(d.get("fields")),
+                           d.get("separator") or DEFAULT_SEPARATOR, bool(d.get("original")))
+    return DocType(INVOICE, "Invoices", from_settings(prefs.get("fields")),
+                   prefs.get("separator") or DEFAULT_SEPARATOR, bool(prefs.get("filename_original")))
 
 
-def json_schema(fields):
-    """Response schema for Gemini: is_invoice + every enabled field (nullable)."""
+def types():
+    """Every type, invoices first."""
+    return [get_type(INVOICE)] + [get_type(t) for t in _stored_types()]
+
+
+def save_type(t):
+    from src.services import settings
+    if t.invoice:
+        settings.save(fields=to_settings(t.fields), separator=t.separator, filename_original=bool(t.original))
+        return
+    stored = dict(_stored_types())
+    stored[t.id] = {"name": t.name, "fields": to_settings(t.fields), "separator": t.separator, "original": bool(t.original)}
+    settings.save(doc_types=stored)
+
+
+def create_type(name):
+    stored = _stored_types()
+    tid = make_key(name, set(stored) | {INVOICE})
+    t = DocType(tid, name.strip(), blank_fields(), DEFAULT_SEPARATOR, False)
+    save_type(t)
+    return t
+
+
+def delete_type(type_id):
+    from src.services import settings
+    stored = dict(_stored_types())
+    stored.pop(type_id, None)
+    settings.save(doc_types=stored)
+
+
+def load(type_id=None):
+    return get_type(type_id).fields
+
+
+def save(fields, type_id=None):
+    t = get_type(type_id)
+    t.fields = fields
+    save_type(t)
+
+
+def json_schema(fields, invoice=True):
+    """Response schema for Gemini: is_invoice + every enabled field (nullable). For other document
+    types (invoice=False): just the fields."""
     props = {"is_invoice": {"type": "boolean",
-                            "description": "True only for invoices, receipts, credit notes or similar billing documents."}}
+                            "description": "True only for invoices, receipts, credit notes or similar billing documents."}} if invoice else {}
     for f in fields:
         if not f.enabled:
             continue
@@ -125,6 +250,8 @@ def json_schema(fields):
             props[f.key] = {"type": "string", "description": f"{f.label}, as YYYY-MM-DD, or empty"}
         else:
             props[f.key] = {"type": "string", "description": f"{f.label}, or empty"}
+    if not invoice:
+        return {"type": "object", "properties": props, "required": list(props)}
     # A statement can hold several invoices (Via Verde, EDP…): list them too (empty for a single invoice)
     props["invoices"] = {
         "type": "array", "description": "Every invoice in this document when it holds more than one; else empty.",
@@ -139,9 +266,25 @@ def json_schema(fields):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def prompt(fields):
+def prompt(fields, invoice=True, type_name=""):
     import datetime
     today = datetime.date.today().isoformat()
+    if not invoice:  # documents that support accounting entries but aren't invoices (bank notes, …)
+        lines = [
+            f"You are reading a single document of the type \"{type_name}\" (often Portuguese), kept by an "
+            "accountant as support for accounting entries. It is not necessarily an invoice.",
+            f"Today's date is {today}. Documents can be dated anywhere up to today, including this year.",
+            "Copy every digit exactly as printed, including years. Never change a year or a number to make it look "
+            "more plausible.",
+            "Extract the fields below. Only use information printed in THIS document.",
+            "If a field is not present, return an empty string (or null for numbers). Never guess or invent values.",
+            "Numbers use a dot as decimal separator (1.234,56 → 1234.56). Dates are YYYY-MM-DD.",
+            "",
+        ]
+        for f in fields:
+            if f.enabled:
+                lines.append(f"- {f.key} ({f.label}, {f.type}): {f.instructions}")
+        return "\n".join(lines)
     lines = [
         "You are reading a single document that is usually a supplier invoice (often Portuguese).",
         f"Today's date is {today}. Documents can be dated anywhere up to today, including this year.",

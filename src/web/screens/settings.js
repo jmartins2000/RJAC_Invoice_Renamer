@@ -1,6 +1,6 @@
 // Settings (key, model, fields, appearance, updates) and Fields & filename.
 import { useEffect, useRef, useState } from "../vendor/hooks.mjs";
-import { api, Check, confirmBox, ctx, FeedbackButton, html, Icon, Menu, Modal, niceDate, t, Toggle, TopBar, usePy } from "../ui.js";
+import { api, Check, confirmBox, ctx, FeedbackButton, html, Icon, Menu, Modal, niceDate, t, toast, Toggle, TopBar, usePy } from "../ui.js";
 import { getLang } from "../i18n.js";
 
 /** Install any published version, e.g. go back to an earlier one if a new version causes trouble. */
@@ -155,12 +155,34 @@ function FieldDialog({ field, onClose, onSaved }) {
   <//>`;
 }
 
-export function Fields({ go, back }) {
+function TypeNameDialog({ title, initial, onClose, onSave }) {
+  const [name, setName] = useState(initial || "");
+  const [err, setErr] = useState("");
+  const save = async () => { const r = await onSave(name); if (r && r.problem) setErr(r.problem); else onClose(); };
+  return html`<${Modal} onClose=${onClose} width=${460}>
+    <h2>${title}</h2>
+    <label class="field-label">${t("Name")}</label>
+    <input class="input" value=${name} autofocus placeholder=${t("e.g. Payslips")} onInput=${(e) => setName(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && save()} />
+    <small class="muted">${t("A type of document with its own fields and file name. Each client's folder has one type.")}</small>
+    ${err && html`<p class="error small">${err}</p>`}
+    <div class="actions"><button class="btn" onClick=${onClose}>${t("Cancel")}</button><button class="btn solid" disabled=${!name.trim()} onClick=${save}>${t("Save")}</button></div>
+  <//>`;
+}
+
+export function Fields({ go, back, type }) {
   const [info, setInfo] = useState(null);
   const [sep, setSep] = useState("");
   const [problem, setProblem] = useState(null);
   const [dialog, setDialog] = useState(null);
-  useEffect(() => { ctx.screen = "Fields & filename"; api.fields_info().then((i) => { setInfo(i); setSep(i.separator); }); }, []);
+  const [naming, setNaming] = useState(null);  // "new" | "rename"
+  const show = (i) => { setInfo(i); setSep(i.separator); setProblem(null); };
+  useEffect(() => { ctx.screen = "Fields & filename"; api.fields_open(type).then(show); }, []);
+  const delType = async () => {
+    if (!(await confirmBox({ title: t("Delete the type \"{name}\"?", { name: info.type.name }), ok: t("Delete"), danger: true,
+      text: t("Its fields and file name are deleted. Documents already read stay in the history.") }))) return;
+    const r = await api.doc_type_delete();
+    if (r.problem) toast(r.problem, "warn"); else show(r);
+  };
   if (!info) return html`<${TopBar} onBack=${() => go(...back)} title=${t("Fields & filename")} />`;
   const apply = (r) => { if (r.problem) setProblem(r.problem); else { setProblem(null); setInfo(r); } };
   const changeSep = async (v) => { setSep(v); apply(await api.set_separator(v)); };
@@ -174,6 +196,19 @@ export function Fields({ go, back }) {
       <button class="btn solid" onClick=${() => setDialog({ field: null })}>${t("+ Add a field")}</button>
     <//>
     <div class="page narrow wide">
+      <div class="type-bar">
+        <span class="eyebrow">${t("Type of documents")}</span>
+        <div class="type-chips">
+          ${info.types.map((x) => html`<button class=${"fchip" + (x.id === info.type.id ? " on" : "")} onClick=${async () => show(await api.fields_open(x.id))}>${x.name}</button>`)}
+          <button class="fchip new" onClick=${() => setNaming("new")}>${t("+ New type")}</button>
+        </div>
+        ${!info.type.invoice && html`<div class="type-actions">
+          <button class="link small" onClick=${() => setNaming("rename")}>${t("Rename")}</button>
+          <button class="link small red" onClick=${delType}>${t("Delete this type")}</button>
+        </div>`}
+        <p class="muted small">${info.type.invoice ? t("Invoices and receipts: checked against the official AT QR code and compared with e-Fatura.")
+          : t("Documents that support accounting entries but aren't invoices. No QR code check and no e-Fatura. Choose the type in each client's screen.")}</p>
+      </div>
       <div class="sep-card">
         <div class="sep-top">
           <div><h3>${t("Separator between fields")}</h3><p class="muted small">${t("Type what goes between the values in the filename. Spaces count.")}</p></div>
@@ -187,12 +222,12 @@ export function Fields({ go, back }) {
           ${info.file_columns.map((c) => html`<${Check} on=${c.on} onChange=${async (v) => setInfo(await api.set_excel_column(c.key, v))}>${c.label}<//>`)}
         </div>
       </div>
-      <p class="muted mt">${t("What is read from each invoice. Switch a field off to stop reading it; choose whether it goes into the filename and the Excel. The order here is the order in the filename.")}</p>
+      <p class="muted mt">${t("What is read from each document. Switch a field off to stop reading it; choose whether it goes into the filename and the Excel. The order here is the order in the filename.")}</p>
       <div class="field-list">
         ${info.fields.map((f, i) => html`<div class="field-row">
           <${Toggle} on=${f.enabled} onChange=${async (v) => setInfo(await api.field_set(f.key, "enabled", v))} />
           <div class="field-text">
-            <div><b class=${f.enabled ? "" : "muted"}>${f.label}</b> <small class="muted">${f.type_label}</small></div>
+            <div><b class=${f.enabled ? "" : "muted"}>${t(f.label)}</b> <small class="muted">${f.type_label}</small></div>
             <small class="muted clamp">${t(f.instructions)}</small>
           </div>
           <div class="field-actions">
@@ -207,5 +242,8 @@ export function Fields({ go, back }) {
         </div>`)}
       </div>
     </div>
-    ${dialog && html`<${FieldDialog} field=${dialog.field} onClose=${() => setDialog(null)} onSaved=${setInfo} />`}`;
+    ${dialog && html`<${FieldDialog} field=${dialog.field} onClose=${() => setDialog(null)} onSaved=${setInfo} />`}
+    ${naming && html`<${TypeNameDialog} title=${naming === "new" ? t("New type of documents") : t("Rename the type")}
+      initial=${naming === "rename" ? info.type.name : ""} onClose=${() => setNaming(null)}
+      onSave=${async (name) => { const r = await (naming === "new" ? api.doc_type_create(name) : api.doc_type_rename(name)); if (!r.problem) show(r); return r; }} />`}`;
 }

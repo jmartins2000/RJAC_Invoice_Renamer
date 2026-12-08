@@ -27,11 +27,13 @@ class ReviewSession:
         project = history.project(self.folder) or {}
         self.dest = dest_folder or project.get("dest_folder") or self.folder
         self.on_change = on_change or (lambda path: None)
-        prefs = settings.load()
-        self.fields = [f for f in fieldmod.load() if f.enabled]
-        self.separator = prefs.get("separator") or fieldmod.DEFAULT_SEPARATOR
-        self.filename_keys = fieldmod.filename_keys(self.fields, prefs.get("filename_original"))
-        self.gemini = GeminiService(api_key, field_defs=self.fields)
+        self.doc_type = fieldmod.get_type(project.get("doc_type"))  # invoices, bank documents, …
+        self.invoice = self.doc_type.invoice
+        self.fields = [f for f in self.doc_type.fields if f.enabled]
+        self.separator = self.doc_type.separator
+        self.filename_keys = fieldmod.filename_keys(self.fields, self.doc_type.original)
+        self.gemini = GeminiService(api_key, field_defs=self.fields, invoice=self.invoice,
+                                    type_name=self.doc_type.name)
         self.files = list_invoices(self.folder)
         if only is not None:  # just these files (e.g. one receipt added from the e-Fatura screen)
             self.files = [f for f in self.files if f in set(only)]
@@ -87,12 +89,18 @@ class ReviewSession:
             if known and os.path.basename(path) in copies:  # one of the copies made per invoice
                 self.clone_part[path] = copies.index(os.path.basename(path))
                 return self._result(path, h, dict(known["values"]), "history", "renamed")
+            if known and (known["values"].get("_type") or "invoice") != self.doc_type.id:
+                known = None  # read as another type of document before: read again for this one
+            elif known and not self.invoice and not any(known["values"].get(k) not in (None, "") for k in needed):
+                known = None
             if known and needed <= set(known["values"]):
                 copy = os.path.join(known["folder"] or "", known["file_name"] or "")
                 elsewhere = (known["status"] == "renamed" and os.path.exists(copy)
                              and os.path.abspath(copy) != os.path.abspath(path))
                 values, status = dict(known["values"]), known["status"]
-                if not elsewhere and values.get("_qr_v") == qr_at.READER_VERSION:
+                if not self.invoice:
+                    pass  # QR codes are an invoice thing
+                elif not elsewhere and values.get("_qr_v") == qr_at.READER_VERSION:
                     if values.get("_qr_ok"):  # already checked with this reader: no need to scan again
                         values["qr_checked"] = True
                 elif not elsewhere:  # free, local re-check against the official QR (fixes older readings)
@@ -112,7 +120,7 @@ class ReviewSession:
             parsed = fieldmod.parse_filename(os.path.basename(path), self.fields, self.filename_keys, self.separator)
             if parsed and needed <= set(parsed):
                 return self._result(path, h, parsed, "filename", "renamed")
-            qrs = qr_at.read_all(path)  # one official QR + a supplier seen before: no AI needed
+            qrs = qr_at.read_all(path) if self.invoice else []  # one official QR + a supplier seen before: no AI needed
             qr = qrs[0] if len(qrs) == 1 else None  # several invoices: the document's own values need the AI
             if qr:
                 values = qr_at.values_without_ai(qr, self.fields, history.supplier_name_for_nif(qr.get("supplier_nif")))
@@ -121,6 +129,8 @@ class ReviewSession:
                     values["_qr_v"], values["_qr_ok"] = qr_at.READER_VERSION, True
                     return self._result(path, h, values, "qr", None)
         data = self.gemini.extract_invoice_data(path)
+        if "error" not in data:
+            data["_type"] = self.doc_type.id
         self._result(path, h, data, "gemini", None)
 
     def _result(self, path, h, data, source, status, copy_elsewhere=None):
@@ -150,6 +160,7 @@ class ReviewSession:
                     if not data.get("is_invoice", True):
                         warning = "This doesn't look like an invoice. Please check the values."
                 data.pop("is_invoice", None)
+                data.setdefault("_type", self.doc_type.id)
                 if warning:
                     self.warnings[path] = warning
                 self.values[path] = data

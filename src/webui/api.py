@@ -60,8 +60,12 @@ def _jpeg_data_url(img, quality=85):
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def _filename_example(fields, include_original, separator):
-    example = dict(EXAMPLE)
+BANK_EXAMPLE = {"date": "2026-10-01", "total_value": 493.41, "invoice_number": "000014235758172",
+                "operation": "Débito Directo SEPA", "supplier": "Lease Plan Portugal"}
+
+
+def _filename_example(fields, include_original, separator, invoice=True):
+    example = dict(EXAMPLE if invoice else BANK_EXAMPLE)
     for f in fields:
         example.setdefault(f.key, f.label)
     keys = fieldmod.filename_keys(fields, include_original)
@@ -76,6 +80,7 @@ class Api:
         self._update = None         # UpdateInfo, once found
         self._eur = 0.92
         self._ef_cache = {}
+        self._edit_type = fieldmod.INVOICE  # the document type open in "Campos e nome do ficheiro"
         threading.Thread(target=self._fetch_rate, daemon=True).start()
 
     def _fetch_rate(self):
@@ -230,7 +235,7 @@ class Api:
         chosen = self._ask_folder(start)
         return os.path.abspath(chosen) if chosen else None
 
-    def create_client(self, name, nif, folder, dest=None):
+    def create_client(self, name, nif, folder, dest=None, doc_type=None):
         """New client: name, optional NIF, the folder its receipts arrive in, where renamed copies go."""
         if not folder or not os.path.isdir(folder):
             return {"error": i18n.tr("Choose the folder where this client's receipts are.")}
@@ -243,6 +248,8 @@ class Api:
         history.set_details(path, name, nif)
         if dest:
             history.set_destination(path, dest)
+        if doc_type:
+            history.set_doc_type(path, doc_type)
         return {"path": path}
 
     def change_client_folder(self, path):
@@ -277,9 +284,10 @@ class Api:
         history.add_project(path)
         project = history.project(path) or {}
         prefs = settings.load()
-        fields = [f for f in fieldmod.load() if f.enabled]
+        dtype = fieldmod.get_type(project.get("doc_type"))
+        fields = [f for f in dtype.fields if f.enabled]
         runs = history.runs(path)
-        sep = prefs.get("separator") or fieldmod.DEFAULT_SEPARATOR
+        sep = dtype.separator
         dest = project.get("dest_folder")
         return {
             "path": path, "name": project.get("name") or os.path.basename(path) or path,
@@ -293,14 +301,27 @@ class Api:
             "runs": [{"date": (r["started_at"] or "")[:10], "reads": r["gemini_reads"] or 0,
                       "eur": round((r["cost_usd"] or 0) * self._eur, 2), "renamed": r["renamed"] or 0}
                      for r in runs],
-            "example": _filename_example(fields, prefs.get("filename_original"), sep),
+            "example": _filename_example(fields, dtype.original, sep, dtype.invoice),
+            "doc_type": dtype.id, "doc_type_name": i18n.tr(dtype.name), "invoice": dtype.invoice,
+            "doc_types": [{"id": t.id, "name": i18n.tr(t.name)} for t in fieldmod.types()],
             "dest": dest, "dest_label": dest or i18n.tr("This folder (renamed in place)"),
             "column_widths": prefs.get("column_widths") or {},
             "efatura": efatura.stored_count(path),
         }
 
+    def _fields_of(self, path):
+        """The enabled fields of a client's document type."""
+        project = history.project(path) or {}
+        return [f for f in fieldmod.get_type(project.get("doc_type")).fields if f.enabled]
+
+    def set_client_type(self, path, type_id):
+        """What kind of documents this client's folder holds. Documents read as another type are read again."""
+        history.add_project(path)
+        history.set_doc_type(path, type_id)
+        return self.folder(path)
+
     def folder_rows(self, path, start=None, end=None):
-        fields = [f for f in fieldmod.load() if f.enabled]
+        fields = self._fields_of(path)
         rows = history.query(start, end, path)
         out = []
         for r in rows:
@@ -358,7 +379,7 @@ class Api:
         out = self._ask_save(project.get("dest_folder") or path, f"{name}.xlsx")
         if not out:
             return None
-        return ExcelExporter.export(rows, [f for f in fieldmod.load() if f.enabled and f.in_excel], out)
+        return ExcelExporter.export(rows, [f for f in self._fields_of(path) if f.in_excel], out)
 
     # ================================================================== review
     def review_start(self, path):
@@ -368,7 +389,7 @@ class Api:
         self.review_close()
         session = ReviewSession(key, path, on_change=lambda p: self._emit("file", self._file_state(session, p)))
         self._session = session
-        return {"name": self._client_name(path), "folder": path, "dest": session.dest,
+        return {"name": self._client_name(path), "folder": path, "dest": session.dest, "invoice": session.invoice,
                 "panel_width": settings.load().get("review_panel_width"),
                 "files_width": settings.load().get("review_files_width"),
                 "fields": [{"key": f.key, "label": f.label, "type": f.type} for f in session.fields],
@@ -482,7 +503,7 @@ class Api:
             settings.save(split_multi=bool(split))  # remembered for next time
         result = s.rename(dest, bool(delete_original), settings.load().get("split_multi", True))
         settings.add_usage(result["invoices"], result["cost_usd"])
-        self._done = {"rows": result.pop("rows"), "dest": dest, "folder": s.folder}
+        self._done = {"rows": result.pop("rows"), "dest": dest, "folder": s.folder, "fields": s.fields}
         self.review_close()
         return {**result, "dest": dest, "dest_name": os.path.basename(dest) or dest,
                 "folder": s.folder, "folder_name": self._client_name(s.folder),
@@ -500,7 +521,7 @@ class Api:
         if not d:
             return None
         out = self._ask_save(d["dest"], "invoices.xlsx")
-        return ExcelExporter.export(d["rows"], [f for f in fieldmod.load() if f.enabled], out) if out else None
+        return ExcelExporter.export(d["rows"], d.get("fields") or [f for f in fieldmod.load() if f.enabled], out) if out else None
 
     def review_close(self):
         if self._session:
@@ -607,34 +628,76 @@ class Api:
         if self._window:
             self._window.destroy()
 
-    # ================================================================== fields & filename
+    # ================================================================== fields & filename (per document type)
+    def doc_types(self):
+        return [{"id": t.id, "name": i18n.tr(t.name), "invoice": t.invoice,
+                 "clients": len(history.projects_of_type(t.id)) if not t.invoice else None} for t in fieldmod.types()]
+
+    def fields_open(self, type_id=None):
+        """Chooses which document type the screen edits (None = invoices)."""
+        self._edit_type = fieldmod.get_type(type_id).id
+        return self.fields_info()
+
+    def doc_type_create(self, name):
+        name = (name or "").strip()
+        if not name:
+            return {"problem": i18n.tr("Give the type a name.")}
+        if any(i18n.tr(t.name).lower() == name.lower() or t.name.lower() == name.lower() for t in fieldmod.types()):
+            return {"problem": i18n.tr("There is already a type with that name.")}
+        self._edit_type = fieldmod.create_type(name).id
+        return self.fields_info()
+
+    def doc_type_rename(self, name):
+        t = fieldmod.get_type(self._edit_type)
+        name = (name or "").strip()
+        if t.invoice or not name:
+            return self.fields_info()
+        t.name = name
+        fieldmod.save_type(t)
+        return self.fields_info()
+
+    def doc_type_delete(self):
+        t = fieldmod.get_type(self._edit_type)
+        if t.invoice:
+            return self.fields_info()
+        used = history.projects_of_type(t.id)
+        if used:
+            return {"problem": i18n.tr("{n} client(s) use this type. Change their type first.", n=len(used))}
+        fieldmod.delete_type(t.id)
+        self._edit_type = fieldmod.INVOICE
+        return self.fields_info()
+
     def fields_info(self):
         prefs = settings.load()
-        fields = fieldmod.load()
-        sep = prefs.get("separator") or fieldmod.DEFAULT_SEPARATOR
+        t = fieldmod.get_type(self._edit_type)
+        fields = t.fields
         cols = prefs.get("excel_columns") or {}
         return {
+            "type": {"id": t.id, "name": i18n.tr(t.name), "invoice": t.invoice}, "types": self.doc_types(),
             "fields": [{"key": f.key, "label": i18n.tr(f.label), "type": f.type, "type_label": i18n.tr(TYPE_LABELS[f.type]),
                         "instructions": f.instructions, "enabled": f.enabled, "in_filename": f.in_filename,
                         "in_excel": f.in_excel, "builtin": f.builtin} for f in fields],
-            "separator": sep, "default_separator": fieldmod.DEFAULT_SEPARATOR,
-            "original": bool(prefs.get("filename_original")),
+            "separator": t.separator, "default_separator": fieldmod.DEFAULT_SEPARATOR,
+            "original": bool(t.original),
             "file_columns": [{"key": k, "label": i18n.tr(label), "on": bool(cols.get(k))} for k, label in FILE_COLUMNS],
-            "example": _filename_example(fields, prefs.get("filename_original"), sep),
+            "example": _filename_example(fields, t.original, t.separator, t.invoice),
         }
 
     def set_separator(self, sep):
         problem = fieldmod.separator_problem(sep)
         if problem:
             return {"problem": problem}
-        settings.save(separator=sep)
+        t = fieldmod.get_type(self._edit_type)
+        t.separator = sep
+        fieldmod.save_type(t)
         return self.fields_info()
 
     def set_original(self, value):
-        fields = fieldmod.load()
-        if not fieldmod.filename_keys(fields, value):
+        t = fieldmod.get_type(self._edit_type)
+        if not fieldmod.filename_keys(t.fields, value):
             value = True  # the filename needs at least one part
-        settings.save(filename_original=bool(value))
+        t.original = bool(value)
+        fieldmod.save_type(t)
         return self.fields_info()
 
     def set_excel_column(self, key, value):
@@ -646,31 +709,32 @@ class Api:
     def field_set(self, key, attr, value):
         if attr not in ("enabled", "in_filename", "in_excel"):
             return self.fields_info()
-        fields = fieldmod.load()
+        t = fieldmod.get_type(self._edit_type)
+        fields = t.fields
         f = next(x for x in fields if x.key == key)
         setattr(f, attr, bool(value))
         if attr == "enabled" and not value:
             f.in_filename = False
-        if attr in ("in_filename", "enabled") and not fieldmod.filename_keys(fields, settings.load().get("filename_original")):
+        if attr in ("in_filename", "enabled") and not fieldmod.filename_keys(fields, t.original):
             f.in_filename = True
             f.enabled = True
-        fieldmod.save(fields)
+        fieldmod.save(fields, t.id)
         return self.fields_info()
 
     def field_move(self, key, d):
-        fields = fieldmod.load()
+        fields = fieldmod.load(self._edit_type)
         i = next(n for n, x in enumerate(fields) if x.key == key)
         j = i + d
         if 0 <= j < len(fields):
             fields[i], fields[j] = fields[j], fields[i]
-            fieldmod.save(fields)
+            fieldmod.save(fields, self._edit_type)
         return self.fields_info()
 
     def field_save(self, key, label, type_, instructions):
         label, instructions = (label or "").strip(), (instructions or "").strip()
         if not label or not instructions:
             return {"problem": i18n.tr("Please fill in the name and what should be read.")}
-        fields = fieldmod.load()
+        fields = fieldmod.load(self._edit_type)
         if key:
             f = next(x for x in fields if x.key == key)
             f.label, f.instructions = label, instructions
@@ -680,12 +744,12 @@ class Api:
             fields.append(fieldmod.FieldDef(fieldmod.make_key(label, {x.key for x in fields}), label, instructions,
                                             type_ if type_ in TYPE_LABELS else "text", enabled=True,
                                             in_filename=False, in_excel=True, builtin=False))
-        fieldmod.save(fields)
+        fieldmod.save(fields, self._edit_type)
         return self.fields_info()
 
     def field_delete(self, key):
-        fields = [f for f in fieldmod.load() if f.key != key or f.builtin]
-        fieldmod.save(fields)
+        fields = [f for f in fieldmod.load(self._edit_type) if f.key != key or f.builtin]
+        fieldmod.save(fields, self._edit_type)
         return self.fields_info()
 
     # ================================================================== feedback

@@ -271,7 +271,7 @@ export function Review({ path, go, onDone }) {
       <div class="files" style=${{ width: `${filesW}px` }}>
         <div class="files-resize" title=${t("Drag to change the width · double-click: automatic")}
           onMouseDown=${startFilesDrag} onDblClick=${() => { setFilesW(FILES_DEFAULT); api.set_panel_width(null, "files"); }}></div>
-        <div class="eyebrow pad">${t("Invoices")}</div>
+        <div class="eyebrow pad">${session.invoice ? t("Invoices") : t("Documents")}</div>
         <div class="file-list">
           ${files.map((f, i) => html`<div class=${"file-row" + (i === cur ? " on" : "") + (f.state === "reading" ? " dim" : "")} onClick=${() => goto(i)}>
             <${StatusDot} state=${f.state} /><span class="ellipsis">${f.name}</span>
@@ -282,10 +282,10 @@ export function Review({ path, go, onDone }) {
       <div class="panel" style=${{ width: `${panelW}px` }}>
         <div class="panel-resize" title=${t("Drag to change the width · double-click: automatic")}
           onMouseDown=${startPanelDrag} onDblClick=${() => { setPanelW(PANEL_DEFAULT); api.set_panel_width(null); }}></div>
-        <small class="muted">${t("Invoice {a} of {n}", { a: cur + 1, n })}</small>
+        <small class="muted">${t(session.invoice ? "Invoice {a} of {n}" : "Document {a} of {n}", { a: cur + 1, n })}</small>
         <h3 class="file-title">${file.name}</h3>
         <div class="panel-scroll">
-          ${!detail || detail.state === "reading" ? html`<div class="reading"><div class="indeterminate"><div></div></div><p class="muted">${t("Reading this invoice…")}</p></div>` : html`
+          ${!detail || detail.state === "reading" ? html`<div class="reading"><div class="indeterminate"><div></div></div><p class="muted">${session.invoice ? t("Reading this invoice…") : t("Reading this document…")}</p></div>` : html`
             ${detail.notice && html`<div class=${"notice " + detail.notice.kind}>
               <p>${detail.notice.text}</p>
               ${detail.notice.retry && html`<button class="btn small" onClick=${retry}>${t("Read again with Gemini")}</button>`}

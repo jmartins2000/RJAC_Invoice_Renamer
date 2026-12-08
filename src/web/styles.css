@@ -477,3 +477,8 @@ tr.row-new td.status-new { font-weight: 600; }
 .in-text.no { color: var(--amber); }
 .doc-checks { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--lichen); margin: -6px 0 10px; }
 .doc-checks:empty { display: none; }
+/* Document types (Campos e nome do ficheiro) */
+.type-bar { margin-bottom: 18px; }
+.type-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 6px; }
+.fchip.new { border-style: dashed; color: var(--evergreen); }
+.type-actions { display: flex; gap: 16px; margin-bottom: 4px; }

@@ -317,6 +317,48 @@ ExcelExporter.export(history.query(folder=c7), [f for f in fieldmod.load() if f.
 ws7 = load_workbook(xl).active
 check(ws7.max_row - 1 == 3, f"Excel: one row per invoice ({ws7.max_row - 1} rows)")
 
+print("\nPart 7 — document types (invoices, bank documents, custom)")
+from src.services import settings as _st  # noqa: E402
+inv_before = [f.key for f in fieldmod.load()]
+kinds = [t.id for t in fieldmod.types()]
+check(kinds[:2] == ["invoice", "bank"], f"invoices and bank documents exist from the start ({kinds})")
+bank = fieldmod.get_type("bank")
+check({"date", "total_value", "invoice_number", "operation", "supplier"} <= {f.key for f in bank.fields if f.enabled},
+      "bank documents read date, amount, number, operation and entity")
+check("is_invoice" not in fieldmod.json_schema(bank.fields, False)["properties"]
+      and "invoices" not in fieldmod.json_schema(bank.fields, False)["properties"]
+      and "is_invoice" not in fieldmod.prompt(bank.fields, False, bank.name),
+      "other types aren't asked 'is it an invoice?' (so they are never blanked)")
+check("is_invoice" in fieldmod.json_schema(fieldmod.load())["properties"], "invoices still are")
+pay = fieldmod.create_type("Recibos de vencimento")
+fs = fieldmod.load(pay.id)
+fs.append(fieldmod.FieldDef("worker", "Trabalhador", "The employee's name.", "text", True, True, True, False))
+fieldmod.save(fs, pay.id)
+t2 = fieldmod.get_type(pay.id)
+t2.separator = " - "
+fieldmod.save_type(t2)
+check([f.key for f in fieldmod.load(pay.id)][-1] == "worker" and fieldmod.get_type(pay.id).separator == " - ",
+      "a new type keeps its own fields and separator")
+check([f.key for f in fieldmod.load()] == inv_before and fieldmod.get_type().separator == (_st.load().get("separator") or " ~ "),
+      "changing another type doesn't touch the invoice fields")
+name = fieldmod.build_filename({"date": "2026-10-01", "total_value": 493.41, "invoice_number": "000014235758172",
+                                "operation": "Débito Directo SEPA", "supplier": "Lease Plan Portugal"}, "x.pdf",
+                               bank.fields, fieldmod.filename_keys(bank.fields, bank.original), bank.separator)
+check(name == "2026.10.01 ~ 493.41 ~ 000014235758172 ~ Débito Directo SEPA ~ Lease Plan Portugal.pdf", f"bank file name ({name})")
+c8 = os.path.join(WORK, "Cliente Banco")
+os.makedirs(c8)
+history.add_project(c8)
+history.set_doc_type(c8, "bank")
+check(history.project(c8)["doc_type"] == "bank" and history.projects_of_type("bank") == [os.path.abspath(c8)],
+      "a client remembers its document type")
+check(api.folder(c8)["invoice"] is False and [c["key"] for c in api.folder(c8)["columns"]][:2] == ["date", "total_value"],
+      "the client's table uses its type's fields; no e-Fatura for it")
+api.fields_open("bank")
+check("problem" in api.doc_type_delete(), "a type in use can't be deleted")
+api.fields_open(pay.id)
+api.doc_type_delete()
+check(pay.id not in [t.id for t in fieldmod.types()], "an unused type can be deleted")
+
 shutil.rmtree(WORK, ignore_errors=True)
 print("\nALL OK" if not failures else f"\n{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

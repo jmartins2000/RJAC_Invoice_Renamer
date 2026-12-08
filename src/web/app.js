@@ -71,7 +71,7 @@ function App() {
   else if (name === "review") screen = html`<${Review} key=${arg} path=${arg} go=${go} onDone=${(r) => go("done", r)} />`;
   else if (name === "done") screen = html`<${Done} result=${arg} go=${go} />`;
   else if (name === "settings") screen = html`<${Settings} go=${go} appearance=${appearance} setAppearance=${setAppearance} onUpdateFound=${updateFound} />`;
-  else if (name === "fields") screen = html`<${Fields} go=${go} back=${(arg && arg.back) || ["settings"]} />`;
+  else if (name === "fields") screen = html`<${Fields} go=${go} back=${(arg && arg.back) || ["settings"]} type=${(arg && arg.type) || null} />`;
   else if (name === "efatura") screen = html`<${Efatura} key=${arg} path=${arg} go=${go} />`;
   return html`
     ${screen}

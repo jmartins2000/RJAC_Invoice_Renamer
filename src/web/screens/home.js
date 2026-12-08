@@ -1,6 +1,6 @@
 // Home (your clients), Welcome (API key) and Done (after renaming).
 import { useEffect, useRef, useState } from "../vendor/hooks.mjs";
-import { api, ask, ctx, FeedbackButton, html, Icon, Modal, money, niceDate, plural, t, tn, TopBar } from "../ui.js";
+import { api, ask, ctx, FeedbackButton, html, Icon, Menu, Modal, money, niceDate, plural, t, tn, TopBar } from "../ui.js";
 
 // ---------- Home ----------
 function FolderRow({ p, first, onOpen, tick }) {
@@ -28,11 +28,14 @@ function NewClient({ onClose, onCreated }) {
   const [elsewhere, setElsewhere] = useState(false);
   const [dest, setDest] = useState(null);
   const [err, setErr] = useState("");
+  const [types, setTypes] = useState([]);
+  const [docType, setDocType] = useState("invoice");
+  useEffect(() => { api.doc_types().then(setTypes); }, []);
   const pick = async (set, start) => { const f = await api.choose_folder(start); if (f) set(f); };
   const badNif = nif && nif.replace(/\D/g, "").length !== 9;
   const ready = name.trim() && folder && !badNif && (!elsewhere || dest);
   const create = async () => {
-    const r = await api.create_client(name, nif, folder, elsewhere ? dest : null);
+    const r = await api.create_client(name, nif, folder, elsewhere ? dest : null, docType);
     if (r.error) setErr(r.error); else onCreated(r.path);
   };
   const short = (p) => p ? p.split(/[\\/]/).slice(-2).join(" › ") : "";
@@ -43,6 +46,8 @@ function NewClient({ onClose, onCreated }) {
     <label class="field-label">${t("NIF (optional)")}</label>
     <input class="input mono" value=${nif} placeholder="500000000" inputmode="numeric" onInput=${(e) => setNif(e.target.value)} />
     ${badNif && html`<small class="warn">${t("A NIF has 9 digits.")}</small>`}
+    ${types.length > 1 && html`<label class="field-label">${t("Type of documents")}</label>
+      <${Menu} width="100%" value=${docType} options=${types.map((x) => ({ value: x.id, label: x.name }))} onChange=${setDocType} />`}
     <label class="field-label">${t("Folder with this client's receipts")}</label>
     <div class="dest-box"><span class="ellipsis">${folder ? short(folder) : html`<span class="muted">${t("Not chosen yet")}</span>`}</span>
       <button class="link" onClick=${() => pick(setFolder)}>${folder ? t("Change") : t("Choose…")}</button></div>
