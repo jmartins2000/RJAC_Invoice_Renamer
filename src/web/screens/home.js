@@ -13,8 +13,8 @@ function FolderRow({ p, first, onOpen, tick }) {
   return html`
     <div class="row" onClick=${() => onOpen(p.path)}>
       <div class=${"tile" + (first ? " filled" : "")}><${Icon} name="folder" size=${22} /></div>
-      <div class="name"><b>${p.name}</b><small class=${p.exists ? "" : "warn"}>${p.exists ? p.parent : t("Folder not found (moved or deleted?)")}</small></div>
-      <div class="stat w110"><b>${p.invoices}</b><small>${t("invoices")}</small></div>
+      <div class="name"><b>${p.name}</b><small class=${p.exists ? "" : "warn"}>${p.exists ? p.parent : t("Folder not found (moved or deleted?)")}${p.folders > 1 ? ` · ${t("{n} folders", { n: p.folders })}` : ""}</small></div>
+      <div class="stat w110"><b>${p.invoices}</b><small>${p.folders > 1 ? t("documents") : t("invoices")}</small></div>
       <div class="stat w140"><b>${money(p.total)}</b><small>${t("total")}</small></div>
       <div class="stat grow"><b>${p.last_run ? t("Last run {date}", { date: niceDate(p.last_run) }) : t("No runs yet")}</b><small>${tn(p.runs, "{n} run", "{n} runs")}</small></div>
       ${badge}

@@ -153,4 +153,7 @@ PT = {
     "Give the type a name.": "Dê um nome ao tipo.",
     "There is already a type with that name.": "Já existe um tipo com esse nome.",
     "{n} client(s) use this type. Change their type first.": "{n} cliente(s) usam este tipo. Mude primeiro o tipo desses clientes.",
+    "Choose the folder where these documents are.": "Escolha a pasta onde estão estes documentos.",
+    "This is the client's main folder.": "Esta é a pasta principal do cliente.",
+    "That folder is already in the app (in this client or another one).": "Essa pasta já está na app (neste cliente ou noutro).",
 }

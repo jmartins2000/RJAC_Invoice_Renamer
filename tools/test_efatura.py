@@ -359,6 +359,35 @@ api.fields_open(pay.id)
 api.doc_type_delete()
 check(pay.id not in [t.id for t in fieldmod.types()], "an unused type can be deleted")
 
+print("\nPart 8 — a client with several folders (one per type of documents)")
+main8 = os.path.join(WORK, "Empresa", "Faturas")
+bank8 = os.path.join(WORK, "Empresa", "Banco")
+os.makedirs(main8); os.makedirs(bank8)
+check("path" in api.create_client("Empresa Lda", "509999999", main8), "client created on its invoices folder")
+r8 = api.add_client_folder(main8, bank8, "bank")
+check(r8.get("path") == os.path.abspath(bank8), "a bank folder added to the same client")
+f8 = api.folder(bank8)
+check(f8["name"] == "Empresa Lda" and f8["nif"] == "509999999" and f8["client_path"] == os.path.abspath(main8) and not f8["main"],
+      "the extra folder shows the client's name and NIF")
+check([x["label"] for x in f8["sections"]] == ["Faturas", "Documentos bancários"] and f8["sections"][1]["current"],
+      f"both folders appear as tabs ({[x['label'] for x in f8['sections']]})")
+check(f8["invoice"] is False and api.folder(main8)["invoice"] is True, "each folder keeps its own type")
+check("error" in api.add_client_folder(main8, bank8, "bank"), "the same folder can't be added twice")
+doc8 = os.path.join(bank8, "nota.pdf")
+open(doc8, "wb").write(b"%PDF-1.4 nota")
+history.save(history.fingerprint(doc8), {"date": "2026-10-01", "total_value": 493.41, "_type": "bank"}, "confirmed", doc8, project=bank8)
+mine = [p for p in api.projects() if p["path"] == os.path.abspath(main8)]
+check(len(mine) == 1 and mine[0]["folders"] == 2 and mine[0]["invoices"] == 1
+      and not [p for p in api.projects() if p["path"] == os.path.abspath(bank8)],
+      "the client list shows one client, counting both folders")
+api.rename_client(bank8, "Empresa Nova Lda", "509999999")
+check(api.folder(main8)["name"] == "Empresa Nova Lda", "renaming from any folder renames the client")
+check(api.remove_client_folder(main8).get("error"), "the main folder can't be removed on its own")
+api.delete_client(bank8)
+check(history.project(main8) is None and history.project(bank8) is None and not history.query(folder=bank8),
+      "deleting the client removes all its folders' data")
+check(os.path.exists(doc8), "…and leaves the files alone")
+
 shutil.rmtree(WORK, ignore_errors=True)
 print("\nALL OK" if not failures else f"\n{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

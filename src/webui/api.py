@@ -206,6 +206,7 @@ class Api:
                 "parent": nice_path(p["path"]),
                 "exists": os.path.isdir(p["path"]), "invoices": p["invoices"], "total": round(p["total"], 2),
                 "runs": p["runs"], "last_run": (p["last_run"] or "")[:10], "to_check": p["to_check"],
+                "folders": len(p.get("folders") or [1]),
             })
         if time.time() - t0 > 2:
             print(f"[slow] projects() took {time.time() - t0:.1f}s", flush=True)
@@ -213,7 +214,7 @@ class Api:
 
     def new_files(self, path):
         """Number of files in the folder never read before (reads file contents, so call it lazily)."""
-        return len(history.new_pdfs(path)) if os.path.isdir(path) else 0
+        return sum(len(history.new_pdfs(x["path"])) for x in history.sections(path) if os.path.isdir(x["path"]))
 
     def add_folder(self):
         chosen = self._ask_folder()
@@ -229,7 +230,7 @@ class Api:
 
     def _client_name(self, path):
         p = history.project(path) or {}
-        return p.get("name") or os.path.basename(path) or path
+        return p.get("name") or os.path.basename(p.get("client") or path) or path
 
     def choose_folder(self, start=None):
         chosen = self._ask_folder(start)
@@ -270,14 +271,38 @@ class Api:
 
     def rename_client(self, path, name, nif=""):
         history.add_project(path)
-        history.set_details(path, name, nif)
+        history.set_details((history.project(path) or {}).get("client") or path, name, nif)
         return self.folder(path)
 
-    def delete_client(self, path):
-        """Deletes the client and everything the app keeps about it. Files on disk are never touched."""
+    def add_client_folder(self, path, folder, doc_type=None, dest=None):
+        """Another folder for the same client, with its own document type (e.g. its bank documents)."""
+        if not folder or not os.path.isdir(folder):
+            return {"error": i18n.tr("Choose the folder where these documents are.")}
+        main = (history.project(path) or {}).get("client") or path
+        try:
+            new = history.add_section(main, folder, doc_type)
+        except ValueError as e:
+            return {"error": str(e)}
+        if dest:
+            history.set_destination(new, dest)
+        return {"path": new}
+
+    def remove_client_folder(self, path):
+        """Takes an extra folder out of its client (what the app keeps about it is deleted; files stay)."""
+        p = history.project(path) or {}
+        if not p.get("parent"):
+            return {"error": i18n.tr("This is the client's main folder.")}
         efatura.delete_project(path)
         history.delete_project(path)
         self._ef_cache.pop(path, None)
+        return {"path": p["parent"]}
+
+    def delete_client(self, path):
+        """Deletes the client (all its folders) and everything the app keeps about it. Files on disk are never touched."""
+        for sec in history.sections(path):
+            efatura.delete_project(sec["path"])
+            history.delete_project(sec["path"])
+            self._ef_cache.pop(sec["path"], None)
         return True
 
     def folder(self, path):
@@ -290,9 +315,11 @@ class Api:
         sep = dtype.separator
         dest = project.get("dest_folder")
         return {
-            "path": path, "name": project.get("name") or os.path.basename(path) or path,
-            "folder_name": os.path.basename(path) or path, "custom_name": bool(project.get("name")),
-            "nif": project.get("nif") or "", "where": nice_path(path, 4),
+            "path": path, "name": project.get("name") or os.path.basename(project.get("client") or path) or path,
+            "folder_name": os.path.basename(project.get("client") or path) or path, "custom_name": bool(project.get("name")),
+            "client_path": project.get("client") or path, "main": not project.get("parent"),
+            "sections": self._sections(path),
+            "nif": project.get("nif") or "", "where": nice_path(os.path.join(path, "_"), 4),  # incl. the folder itself
             "exists": os.path.isdir(path),
             "periods": [{"label": p[0], "start": p[1][0], "end": p[1][1], "short": p[2], "kind": p[3]}
                         for p in periods.options(history.years(path))],
@@ -308,6 +335,17 @@ class Api:
             "column_widths": prefs.get("column_widths") or {},
             "efatura": efatura.stored_count(path),
         }
+
+    def _sections(self, path):
+        """The client's folders as tabs: the type's name, plus the folder's name when two share a type."""
+        secs = history.sections(path)
+        names = [i18n.tr(fieldmod.get_type(x["doc_type"]).name) for x in secs]
+        out = []
+        for x, n in zip(secs, names):
+            label = n if names.count(n) == 1 else f"{n} · {os.path.basename(x['path'])}"
+            out.append({"path": x["path"], "label": label, "current": os.path.abspath(x["path"]) == os.path.abspath(path),
+                        "exists": os.path.isdir(x["path"])})
+        return out
 
     def _fields_of(self, path):
         """The enabled fields of a client's document type."""
@@ -389,7 +427,10 @@ class Api:
         self.review_close()
         session = ReviewSession(key, path, on_change=lambda p: self._emit("file", self._file_state(session, p)))
         self._session = session
-        return {"name": self._client_name(path), "folder": path, "dest": session.dest, "invoice": session.invoice,
+        title = self._client_name(path)
+        if len(history.sections(path)) > 1:
+            title += " · " + i18n.tr(session.doc_type.name)
+        return {"name": title, "folder": path, "dest": session.dest, "invoice": session.invoice,
                 "panel_width": settings.load().get("review_panel_width"),
                 "files_width": settings.load().get("review_files_width"),
                 "fields": [{"key": f.key, "label": f.label, "type": f.type} for f in session.fields],

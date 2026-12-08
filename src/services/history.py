@@ -65,6 +65,8 @@ def _db():
             _conn.execute("ALTER TABLE projects ADD COLUMN name TEXT")
         if "doc_type" not in pcols:  # what kind of documents the folder holds (see fields.py); NULL = invoices
             _conn.execute("ALTER TABLE projects ADD COLUMN doc_type TEXT")
+        if "parent" not in pcols:  # an extra folder of a client (e.g. its bank documents): the client's main folder
+            _conn.execute("ALTER TABLE projects ADD COLUMN parent TEXT")
         if "nif" not in pcols:  # the client's NIF (optional; used in e-Fatura workbooks)
             _conn.execute("ALTER TABLE projects ADD COLUMN nif TEXT")
         _conn.commit()
@@ -180,20 +182,59 @@ def projects():
                    (SELECT COUNT(*) FROM runs r WHERE r.project = p.path) AS runs,
                    (SELECT MAX(started_at) FROM runs r WHERE r.project = p.path) AS last_run,
                    COALESCE((SELECT MAX(updated_at) FROM invoices i WHERE i.project = p.path), p.created_at) AS used
-            FROM projects p WHERE COALESCE(p.hidden, 0) = 0 ORDER BY used DESC""").fetchall()
+            FROM projects p WHERE COALESCE(p.hidden, 0) = 0 AND p.parent IS NULL ORDER BY used DESC""").fetchall()
+        kids = {}
+        for path, parent, runs, last in db.execute(
+                "SELECT p.path, p.parent, (SELECT COUNT(*) FROM runs r WHERE r.project = p.path), "
+                "(SELECT MAX(started_at) FROM runs r WHERE r.project = p.path) FROM projects p "
+                "WHERE COALESCE(p.hidden, 0) = 0 AND p.parent IS NOT NULL ORDER BY p.created_at").fetchall():
+            kids.setdefault(parent, []).append((path, runs, last))
     out = []
     for r in rows:
         d = dict(r)
+        extra = kids.get(d["path"], [])
         inv = query(folder=d["path"])
-        if not inv and not d["runs"] and not os.path.isdir(d["path"]):
+        if not inv and not d["runs"] and not extra and not os.path.isdir(d["path"]):
             remove_project(d["path"])  # gone from disk and nothing recorded: drop it
             continue
+        d["folders"] = [d["path"]] + [k[0] for k in extra]  # a client can have more folders (other document types)
+        for path, runs, last in extra:
+            inv += query(folder=path)
+            d["runs"] += runs
+            d["last_run"] = max(x for x in (d["last_run"], last) if x) if (d["last_run"] or last) else None
         d["invoices"] = len(inv)
         d["total"] = sum(i["values"].get("total_value") or 0 for i in inv
                          if isinstance(i["values"].get("total_value"), (int, float)))
         d["to_check"] = sum(1 for i in inv if i["status"] == "read")
         out.append(d)
     return out
+
+
+def sections(path):
+    """A client's folders, main one first: [{"path", "doc_type"}]. `path` may be any of them."""
+    path = os.path.abspath(path)
+    with _lock:
+        db = _db()
+        row = db.execute("SELECT parent FROM projects WHERE path=?", (path,)).fetchone()
+        main = (row["parent"] if row and row["parent"] else path)
+        rows = db.execute("SELECT path, doc_type FROM projects WHERE (path=? OR parent=?) AND COALESCE(hidden,0)=0 "
+                          "ORDER BY (parent IS NOT NULL), created_at", (main, main)).fetchall()
+    return [{"path": r["path"], "doc_type": r["doc_type"] or "invoice"} for r in rows] or [{"path": path, "doc_type": "invoice"}]
+
+
+def add_section(main, path, doc_type):
+    """Adds another folder (with its document type) to a client."""
+    main, path = os.path.abspath(main), os.path.abspath(path)
+    with _lock:
+        db = _db()
+        if db.execute("SELECT 1 FROM projects WHERE path=? AND COALESCE(hidden,0)=0", (path,)).fetchone():
+            from src.services.i18n import tr
+            raise ValueError(tr("That folder is already in the app (in this client or another one)."))
+        db.execute("DELETE FROM projects WHERE path=?", (path,))  # a hidden leftover
+        db.execute("INSERT INTO projects (path, created_at, parent, doc_type) VALUES (?,?,?,?)",
+                   (path, _now(), main, None if not doc_type or doc_type == "invoice" else doc_type))
+        db.commit()
+    return path
 
 
 def set_details(path, name=None, nif=None):
@@ -217,6 +258,7 @@ def move_project(old, new):
             raise ValueError(tr("That folder is already another client in the app."))
         db.execute("DELETE FROM projects WHERE path=?", (new,))  # a hidden leftover
         db.execute("UPDATE projects SET path=? WHERE path=?", (new, old))
+        db.execute("UPDATE projects SET parent=? WHERE parent=?", (new, old))
         db.execute("UPDATE projects SET dest_folder=NULL WHERE path=? AND dest_folder=?", (new, old))
         db.execute("UPDATE invoices SET project=? WHERE project=?", (new, old))
         # receipts that were in the old folder are now expected in the new one
@@ -251,7 +293,22 @@ def delete_project(path):
 
 
 def project(path):
-    return next((p for p in projects() if p["path"] == os.path.abspath(path)), None)
+    """One folder's record (any of a client's folders). Name and NIF are the client's: for an extra
+    folder they come from the main one ("client" = the main folder's path)."""
+    path = os.path.abspath(path)
+    with _lock:
+        db = _db()
+        r = db.execute("SELECT path, dest_folder, created_at, name, nif, doc_type, parent FROM projects "
+                       "WHERE path=? AND COALESCE(hidden,0)=0", (path,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["client"] = d["parent"] or d["path"]
+        if d["parent"]:
+            m = db.execute("SELECT name, nif FROM projects WHERE path=?", (d["parent"],)).fetchone()
+            if m:
+                d["name"], d["nif"] = m["name"], m["nif"]
+    return d
 
 
 def set_destination(path, dest):

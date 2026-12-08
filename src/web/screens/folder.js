@@ -139,6 +139,31 @@ function ClientDialog({ info, onClose, onSaved }) {
   <//>`;
 }
 
+/** Another folder for the same client, with its own type of documents (e.g. its bank documents). */
+function AddFolderDialog({ info, onClose, onAdded }) {
+  const others = info.doc_types.filter((x) => x.id !== info.doc_type);
+  const [docType, setDocType] = useState((others[0] || info.doc_types[0]).id);
+  const [folder, setFolder] = useState(null);
+  const [err, setErr] = useState("");
+  const short = (p) => p ? p.split(/[\\/]/).slice(-2).join(" › ") : "";
+  const add = async () => {
+    const r = await api.add_client_folder(info.path, folder, docType, null);
+    if (r.error) setErr(r.error); else onAdded(r.path);
+  };
+  return html`<${Modal} onClose=${onClose} width=${500}>
+    <h2>${t("Add a folder to {name}", { name: info.name })}</h2>
+    <p class="muted small">${t("For documents of another type that belong to the same client, kept in their own folder (for example its bank documents).")}</p>
+    <label class="field-label">${t("Type of documents")}</label>
+    <${Menu} width="100%" value=${docType} options=${info.doc_types.map((x) => ({ value: x.id, label: x.name }))} onChange=${setDocType} />
+    <label class="field-label">${t("Folder with these documents")}</label>
+    <div class="dest-box"><span class="ellipsis">${folder ? short(folder) : html`<span class="muted">${t("Not chosen yet")}</span>`}</span>
+      <button class="link" onClick=${async () => { const f = await api.choose_folder(info.path); if (f) { setFolder(f); setErr(""); } }}>${folder ? t("Change") : t("Choose…")}</button></div>
+    ${err && html`<p class="error small">${err}</p>`}
+    <div class="actions"><button class="btn" onClick=${onClose}>${t("Cancel")}</button>
+      <button class="btn solid" disabled=${!folder} onClick=${add}>${t("Add folder")}</button></div>
+  <//>`;
+}
+
 export function Folder({ path, go }) {
   const [info, setInfo] = useState(null);
   const [period, setPeriod] = useState(null);
@@ -146,6 +171,7 @@ export function Folder({ path, go }) {
   const [button, setButton] = useState({ label: t("Checking for new files…"), enabled: false });
   const [exported, setExported] = useState(null);
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     ctx.screen = "Folder"; ctx.folder = path;
@@ -191,10 +217,18 @@ export function Folder({ path, go }) {
     api.read_button(path).then(setButton);
     if (period) api.folder_rows(path, period.start, period.end).then(setData);
   };
+  const removeFolder = async () => {
+    const label = (info.sections.find((x) => x.current) || {}).label;
+    if (!(await confirmBox({ title: t("Remove \"{name}\" from this client?", { name: label }), ok: t("Remove folder"), danger: true,
+      text: t("What the app keeps about this folder's documents is deleted. The files in the folder are NOT deleted or changed, and the client's other folders stay.") }))) return;
+    const r = await api.remove_client_folder(path);
+    if (r.error) toast(r.error, "warn"); else go("folder", r.path);
+  };
   const remove = async () => {
     if (await confirmBox({ title: t("Delete {name}?", { name: info.name }), ok: t("Delete client"), danger: true,
-      text: t("This removes the client from the app with everything the app keeps about it: invoices as read, runs, imported e-Fatura data and codes.\n\nThe files in the folder are NOT deleted or changed.\n\nIf you add the folder again, its invoices are read again (Gemini cost).") })) {
-      await api.delete_client(path); toast(t("{name} deleted.", { name: info.name })); go("home");
+      text: t("This removes the client from the app with everything the app keeps about it: invoices as read, runs, imported e-Fatura data and codes.\n\nThe files in the folder are NOT deleted or changed.\n\nIf you add the folder again, its invoices are read again (Gemini cost).")
+        + (info.sections.length > 1 ? "\n\n" + t("All {n} folders of this client are removed from the app.", { n: info.sections.length }) : "") })) {
+      await api.delete_client(info.client_path); toast(t("{name} deleted.", { name: info.name })); go("home");
     }
   };
   const rows = data ? data.rows : [];
@@ -206,6 +240,11 @@ export function Folder({ path, go }) {
     <//>
     <div class="folder-body">
       <div class="folder-main">
+        <div class="sec-tabs">
+          ${info.sections.map((x) => html`<button class=${"sec-tab" + (x.current ? " on" : "")} title=${x.path}
+            onClick=${() => !x.current && go("folder", x.path)}>${x.label}</button>`)}
+          <button class="sec-tab add" title=${t("Documents of another type, in their own folder")} onClick=${() => setAdding(true)}>${t("+ Add folder")}</button>
+        </div>
         <div class="table-head">
           <${PeriodMenu} periods=${info.periods} custom=${info.custom} value=${period} onChange=${setPeriod} />
           <span class="muted">${data ? `${info.invoice ? tn(rows.length, "{n} invoice", "{n} invoices") : tn(rows.length, "{n} document", "{n} documents")} · ${t("total")} ${money(data.total)}` : ""}</span>
@@ -247,9 +286,11 @@ export function Folder({ path, go }) {
         <div class="eyebrow">e-Fatura</div>
         <p class="muted">${info.efatura ? tn(info.efatura, "{n} invoice imported from the portal", "{n} invoices imported from the portal") : t("Compare with the AT's list to find missing receipts.")}</p>
         <button class="link" onClick=${() => go("efatura", path)}>${t("Compare with e-Fatura")}</button>`}
-        <button class="btn-quiet" onClick=${remove}>${t("Delete client…")}</button>
+        ${!info.main && html`<button class="btn-quiet" onClick=${removeFolder}>${t("Remove this folder from the client…")}</button>`}
+        <button class=${"btn-quiet" + (info.main ? "" : " tight")} onClick=${remove}>${t("Delete client…")}</button>
       </aside>
     </div>
+    ${adding && html`<${AddFolderDialog} info=${info} onClose=${() => setAdding(false)} onAdded=${(p) => { setAdding(false); go("folder", p); }} />`}
     ${editing && html`<${ClientDialog} info=${info} onClose=${() => setEditing(false)}
       onSaved=${(f) => { setEditing(false); setInfo({ ...info, ...f }); toast(t("Saved.")); }} />`}`;
 }
