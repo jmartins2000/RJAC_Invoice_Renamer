@@ -260,7 +260,8 @@ def test():
         wait("!!document.querySelector('.qr-box')", 30, "QR outline on the preview")
         shot("2e_review_qr_outline")
         click("Fatura FT A-29.pdf", ".file-row")
-        wait("!!document.querySelector('.page-img img')", 30, "preview")
+        time.sleep(0.8)  # the previous file's preview is still on screen for a moment
+        wait("!!document.querySelector('.page-img img') && !!document.querySelector('.zoom-pct')", 30, "preview")
         js("document.querySelector('.zoom button:last-child').click(); document.querySelector('.zoom button:last-child').click()")
         time.sleep(0.4)
         zoom = js("document.querySelector('.zoom-pct').textContent")
