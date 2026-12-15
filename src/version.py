@@ -1,4 +1,4 @@
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 # Where the app looks for new versions (GitHub Releases).
 GITHUB_REPO = "jmartins2000/RJAC_Invoice_Renamer"
