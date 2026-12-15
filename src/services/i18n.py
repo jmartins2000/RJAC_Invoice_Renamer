@@ -156,4 +156,5 @@ PT = {
     "Choose the folder where these documents are.": "Escolha a pasta onde estão estes documentos.",
     "This is the client's main folder.": "Esta é a pasta principal do cliente.",
     "That folder is already in the app (in this client or another one).": "Essa pasta já está na app (neste cliente ou noutro).",
+    "This doesn't look like an invoice: the app read what it could. Check the values.": "Isto não parece uma fatura: a app leu o que conseguiu. Confirme os valores.",
 }

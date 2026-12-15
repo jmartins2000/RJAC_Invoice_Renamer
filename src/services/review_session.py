@@ -91,8 +91,9 @@ class ReviewSession:
                 return self._result(path, h, dict(known["values"]), "history", "renamed")
             if known and (known["values"].get("_type") or "invoice") != self.doc_type.id:
                 known = None  # read as another type of document before: read again for this one
-            elif known and not self.invoice and not any(known["values"].get(k) not in (None, "") for k in needed):
-                known = None
+            elif known and not any(known["values"].get(k) not in (None, "") for k in needed) and (
+                    not self.invoice or not known["values"].get("_be")):
+                known = None  # nothing was read (e.g. blanked as "not an invoice" by an older version): read again once
             if known and needed <= set(known["values"]):
                 copy = os.path.join(known["folder"] or "", known["file_name"] or "")
                 elsewhere = (known["status"] == "renamed" and os.path.exists(copy)
@@ -157,8 +158,8 @@ class ReviewSession:
                 data.pop("qr_corrected", None)
                 if source == "gemini":
                     self.gemini_reads += 1
-                    if not data.get("is_invoice", True):
-                        warning = "This doesn't look like an invoice. Please check the values."
+                    if self.invoice and not data.get("is_invoice", True):
+                        data["_not_invoice"] = True  # read anyway: what it shows is kept (a note, not a block)
                 data.pop("is_invoice", None)
                 data.setdefault("_type", self.doc_type.id)
                 if warning:
@@ -222,6 +223,8 @@ class ReviewSession:
         v = self.values.get(path, {})
         if path in self.values and (not v.get("date") or v.get("total_value") in (None, "")):
             return ("warning", tr("Some values couldn't be found. Please fill them in, or read it again."), True)
+        if v.get("_not_invoice"):
+            return ("info", tr("This doesn't look like an invoice: the app read what it could. Check the values."), True)
         if self.source.get(path) == "history":
             if self.status.get(path) == "renamed":
                 return ("info", tr("Already renamed before: values come from the history (no new Gemini cost)."), True)

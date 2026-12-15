@@ -300,6 +300,8 @@ def compare(project, start=None, end=None):
     from src.services import multi
     invoices = []
     for inv in history.query(None, None, project):  # PDFs with several invoices: each one on its own
+        if inv["values"].get("_not_invoice") or (inv["values"].get("_type") or "invoice") != "invoice":
+            continue  # bank notes, emails…: kept as support, but e-Fatura only lists invoices
         parts = multi.parts(inv["values"])
         if not parts:
             invoices.append(inv)

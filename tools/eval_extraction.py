@@ -22,7 +22,8 @@ def score(expected, got):
         return {f: False for f in ("date", "total_value", "invoice_number", "supplier")}
     if expected.get("is_invoice") is False:
         empty = not any([got.get("date"), got.get("total_value"), got.get("invoice_number"), got.get("supplier")])
-        return {"not_invoice_detected": got.get("is_invoice") is False or empty, "no_invented_values": empty}
+        # not an invoice: it must say so; what it shows may be read (kept as support), so values aren't checked
+        return {"not_invoice_detected": got.get("is_invoice") is False or empty}
     if expected.get("invoices"):  # a document holding several invoices: each one must be found
         want = [(norm_id(x["invoice_number"]), round(x["total_value"], 2)) for x in expected["invoices"]]
         have = [(norm_id(x.get("invoice_number")), round(float(x.get("total_value") or 0), 2))

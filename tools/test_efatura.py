@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -445,6 +446,36 @@ check(after9b[still_blank] == 3 and after9b[blank[0]] == 1 and after9b[coded] ==
 check(out9b["codes_changed"] == 0 and out9b["added"] == 0, "nothing else changed on the second round")
 check(len(workbook.info(c9)["copy"]) > 0 and len([f for f in os.listdir(efatura.exports_dir(c9)) if f.endswith(".xlsx")]) == 1,
       "the app keeps only the latest copy of the workbook")
+
+print("\nPart 10 — documents that aren't invoices are read anyway (no type to choose)")
+pr = fieldmod.prompt(fieldmod.load())
+check("EVEN WHEN FALSE" in pr and "leave every other field empty" not in pr, "the reading rule no longer blanks documents that aren't invoices")
+c10 = os.path.join(WORK, "Cliente Misto")
+os.makedirs(c10)
+history.add_project(c10)
+nota = os.path.join(c10, "nota.pdf")
+open(nota, "wb").write(b"%PDF-1.4 nota de lancamento")
+history.save(history.fingerprint(nota), {"date": "2026-07-02", "total_value": 166.75, "invoice_number": "000014106850065",
+             "supplier": "Metlife", "_not_invoice": True, "_be": 1}, "read", nota, project=c10)
+fat = os.path.join(c10, "fatura.pdf")
+open(fat, "wb").write(b"%PDF-1.4 fatura")
+history.save(history.fingerprint(fat), {"date": "2026-07-03", "total_value": 10.0, "invoice_number": "FT 1/1",
+             "supplier": "Loja", "_nif": "500000001", "_be": 1}, "read", fat, project=c10)
+efatura.import_files(c10, [write("ef10.csv", "Emitente;Nº Fatura / ATCUD;Tipo;Data Emissão;Total\n"
+                                 "500000002 - Outra;FT 9/9 / JFAA11BB-9;Fatura;05-07-2026;5,00\n")])
+r10 = efatura.compare(c10)
+check([i["file_name"] for i in r10["not_in_ef"]] == ["fatura.pdf"], "e-Fatura only looks at invoices (the bank note isn't 'missing from e-Fatura')")
+check(len(history.query(folder=c10)) == 2, "both documents are in the client's table")
+from src.services.review_session import ReviewSession  # noqa: E402
+s10 = ReviewSession("no-key", c10, on_change=lambda p_: None)
+for _ in range(100):
+    if not s10.in_flight:
+        break
+    time.sleep(0.05)
+check(s10.gemini_reads == 0 and s10.state(nota) == "ready", "a non-invoice that was read is ready to rename (a note, not a block)")
+check("fatura" in (s10.notice(nota) or ("", ""))[1].lower(), "…with a note saying it doesn't look like an invoice")
+check(len(s10.renamable()[0]) == 2, "both can be renamed")
+s10.close()
 
 shutil.rmtree(WORK, ignore_errors=True)
 print("\nALL OK" if not failures else f"\n{len(failures)} FAILED")

@@ -53,8 +53,7 @@ class GeminiService:
             data = self._call_with_retries(pdf_bytes, filename, mime_type(filename))
             if self.invoice:
                 self._apply_qr(file_path, data)
-            if self.invoice and not data.get("is_invoice", True):
-                data["warning"] = "This doesn't look like an invoice. Please check the values."
+            data["_be"] = 1  # read with "extract what you can from anything" (older readings were blanked)
             print(f"[DONE] {filename}")
             return data
         except Exception as e:

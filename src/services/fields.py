@@ -296,8 +296,12 @@ def prompt(fields, invoice=True, type_name=""):
         "If a field is not present, return an empty string (or null for numbers). Never guess or invent values.",
         "Numbers use a dot as decimal separator (1.234,56 → 1234.56). Dates are YYYY-MM-DD.",
         "",
-        "- is_invoice: false if the document is not a billing document (e.g. a slide, letter, contract, "
-        "statement). When false, leave every other field empty.",
+        "- is_invoice: true for invoices, receipts, credit notes or similar billing documents; false for anything "
+        "else (a bank note, an email, a screenshot of an app, a statement, a letter…). EVEN WHEN FALSE, still extract "
+        "what the document shows — the accountant keeps it as support for an entry: its date, its main amount, its own "
+        "number or reference, and as supplier the other party it is about (who was paid or who paid: the creditor, "
+        "beneficiary or payer; for a bank document never the bank itself or the account holder, unless there is no "
+        "other party). Leave a field empty only when the document really doesn't show it.",
     ]
     for f in fields:
         if f.enabled:
