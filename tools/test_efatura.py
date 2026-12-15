@@ -388,6 +388,64 @@ check(history.project(main8) is None and history.project(bank8) is None and not 
       "deleting the client removes all its folders' data")
 check(os.path.exists(doc8), "…and leaves the files alone")
 
+print("\nPart 9 — updating his workbook never touches a cell that already has a code")
+import openpyxl  # noqa: E402
+c9 = os.path.join(WORK, "Cliente Codigos Excel")
+os.makedirs(c9)
+history.add_project(c9)
+w0 = os.path.join(WORK, "conferencia.xlsx")
+shutil.copy(os.path.join(wbx, "new_layout.xlsx"), w0)
+workbook.import_workbook(c9, w0)
+
+
+def codes_in(path_, sheet="2026"):
+    d_ = workbook.read(path_)
+    return {x["doc"]["number"]: x["code"] for s_ in d_["sheets"] if s_["sheet"] == sheet for x in s_["documents"]}
+
+
+def rows_in(path_, sheet="2026"):
+    d_ = workbook.read(path_)
+    return {x["doc"]["number"]: x["row"] for s_ in d_["sheets"] if s_["sheet"] == sheet for x in s_["documents"]}
+
+
+before9 = codes_in(w0)
+blank = [n for n, c in before9.items() if not c][:2]       # two documents without a code
+coded = next(n for n, c in before9.items() if c == 2)      # one he coded 2
+# He works in Excel: marks one blank document with 1 (renamed by hand) and changes another code to 4
+wb9 = openpyxl.load_workbook(w0)
+r9 = rows_in(w0)
+wb9["2026"].cell(row=r9[blank[0]], column=11, value=1)
+wb9["2026"].cell(row=r9[coded], column=11, value=4)
+wb9.save(w0)
+# In the app: a receipt matches the other blank document (→ 1 automatically), and the app holds an old code for `coded`
+d9 = next(x["doc"] for s_ in workbook.read(w0)["sheets"] if s_["sheet"] == "2026" for x in s_["documents"] if x["doc"]["number"] == blank[1])
+rec9 = os.path.join(c9, "recibo9.pdf")
+open(rec9, "wb").write(b"%PDF-1.4 nove")
+history.save(history.fingerprint(rec9), {"date": d9["date"], "total_value": d9["total"], "invoice_number": d9["number"],
+             "supplier": "x", "_nif": d9["supplier_nif"]}, "confirmed", rec9, project=c9)
+api._ask_workbook = lambda start: w0
+out9 = api.efatura_export_workbook(c9)
+check("path" in out9 and out9["path"] != w0 and os.path.exists(w0), f"saved as a new file next to his ({os.path.basename(out9.get('path', '?'))})")
+after9 = codes_in(out9["path"])
+check(after9[blank[0]] == 1, "a code he typed in Excel (document renamed by hand) is still there")
+check(after9[coded] == 4, "a code he changed in Excel is not put back to the app's")
+check(after9[blank[1]] == 1 and out9["codes_changed"] == 1, f"only the empty cell of the matched document was filled ({out9['codes_changed']} filled)")
+check(all(after9[n] == c for n, c in before9.items() if c and n != coded), "every other code is unchanged")
+# Second round: he types another code in the file the app gave him, then updates again from THAT file
+wb9 = openpyxl.load_workbook(out9["path"])
+still_blank = next(n for n, c in after9.items() if not c)
+wb9["2026"].cell(row=rows_in(out9["path"])[still_blank], column=11, value=3)
+wb9.save(out9["path"])
+api._ask_workbook = lambda start: out9["path"]
+out9b = api.efatura_export_workbook(c9)
+after9b = codes_in(out9b["path"])
+check(out9b["path"] not in (w0, out9["path"]), "the second update is again a new file")
+check(after9b[still_blank] == 3 and after9b[blank[0]] == 1 and after9b[coded] == 4,
+      "second round: codes typed since the first update are kept")
+check(out9b["codes_changed"] == 0 and out9b["added"] == 0, "nothing else changed on the second round")
+check(len(workbook.info(c9)["copy"]) > 0 and len([f for f in os.listdir(efatura.exports_dir(c9)) if f.endswith(".xlsx")]) == 1,
+      "the app keeps only the latest copy of the workbook")
+
 shutil.rmtree(WORK, ignore_errors=True)
 print("\nALL OK" if not failures else f"\n{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

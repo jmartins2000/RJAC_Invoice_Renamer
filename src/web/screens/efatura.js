@@ -328,10 +328,10 @@ export function Efatura({ path, go }) {
       const r = await api.efatura_export_workbook(path);
       if (!r) return;
       if (r.error) { toast(r.error, "warn"); return; }
-      const bits = [tn(r.added, "{n} document added", "{n} documents added"), tn(r.codes_changed, "{n} code updated", "{n} codes updated")];
+      const bits = [tn(r.added, "{n} document added", "{n} documents added"), tn(r.codes_changed, "{n} empty code filled in", "{n} empty codes filled in")];
       if (r.new_sheets.length) bits.push(t("new sheet {s}", { s: r.new_sheets.join(", ") }));
       if (await confirmBox({ title: t("Workbook saved"), ok: t("Open it"), cancel: t("Close"),
-        text: `${bits.join(" · ")}.\n\n${t("Saved as a new file next to the original:")}\n${r.path.split(/[\\/]/).pop()}` })) api.open(r.path);
+        text: `${bits.join(" · ")}.\n${t("Codes that were already in the Excel were not changed.")}\n\n${t("Saved as a new file next to the original:")}\n${r.path.split(/[\\/]/).pop()}` })) api.open(r.path);
     } finally { setBusy(""); }
   };
   const wb = view && view.workbook;
@@ -340,7 +340,7 @@ export function Efatura({ path, go }) {
     { label: t("The client's workbook (Excel)…"), hint: wb ? t("Imported {date}: {name}", { date: wb.imported, name: wb.name }) : t("His yearly “Conferência EF” file, with codes"), run: importWorkbook },
   ];
   const exportOptions = [
-    wb && { label: t("Update the client's workbook…"), hint: t("A new copy of {name} with everything in the app", { name: wb.name }), run: expWorkbook },
+    wb && { label: t("Update the client's workbook…"), hint: t("Choose the Excel as it is now: codes already in it are kept, new documents are added"), run: expWorkbook },
     { label: t("New Excel for this period…"), hint: period ? period.label : "", run: exp },
   ];
 

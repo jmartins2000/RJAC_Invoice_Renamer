@@ -453,4 +453,8 @@ export default {
   "All {n} folders of this client are removed from the app.": "As {n} pastas deste cliente são retiradas da app.",
   "{n} folders": "{n} pastas",
   "documents": "documentos",
+  "{n} empty code filled in": "{n} código em branco preenchido",
+  "{n} empty codes filled in": "{n} códigos em branco preenchidos",
+  "Choose the Excel as it is now: codes already in it are kept, new documents are added": "Escolha o Excel como está agora: os códigos que já lá estão mantêm-se e os documentos novos são acrescentados",
+  "Codes that were already in the Excel were not changed.": "Os códigos que já estavam no Excel não foram alterados.",
 };

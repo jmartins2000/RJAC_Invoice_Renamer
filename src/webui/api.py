@@ -989,24 +989,41 @@ class Api:
         r["file"] = os.path.basename(file)
         return r
 
+    def _ask_workbook(self, start):
+        return _first(self._window.create_file_dialog(
+            webview.FileDialog.OPEN, directory=start if start and os.path.isdir(start) else "",
+            file_types=("Excel workbooks (*.xlsx;*.xlsm)", "All files (*.*)")))
+
     def efatura_export_workbook(self, path):
-        """The client's workbook with everything in the app written in (saved as a new file)."""
+        """Updates the client's workbook: the user picks the file as it is NOW (with whatever was typed
+        in Excel since); its documents and codes are read first, then the new documents are added and
+        codes filled in only where the cell is empty. Saved as a new file next to it."""
         w = workbook.info(path)
         if not w:
             return {"error": i18n.tr("Import the client's workbook first.")}
-        base, ext = os.path.splitext(w["name"])
-        base = re.sub(r"\s*\(atualizado [^)]*\)$", "", base)
-        name = f"{base} (atualizado {datetime.date.today().isoformat()}){ext}"
-        types = ("Excel with macros (*.xlsm)",) if ext.lower() == ".xlsm" else ("Excel (*.xlsx)",)
-        out = self._ask_save(os.path.dirname(w["original"]), name, types)
-        if not out:
+        last = w.get("last_export") or w["original"]
+        chosen = self._ask_workbook(os.path.dirname(last))
+        if not chosen:
             return None
-        if os.path.abspath(out) == os.path.abspath(w["original"]):
-            return {"error": i18n.tr("Save it under a new name: the original workbook is never overwritten.")}
         try:
-            return workbook.export_workbook(path, out)
+            self._wb_import(path, chosen)  # what is in his file now wins over what the app had
+        except ValueError as e:
+            return {"error": str(e)}
+        except Exception as e:
+            return {"error": i18n.tr("Couldn't read that workbook: {e}", e=e)}
+        base, ext = os.path.splitext(os.path.basename(chosen))
+        base = re.sub(r"\s*\(atualizado [^)]*\)$", "", base)
+        stamp = datetime.date.today().isoformat()
+        out, n = os.path.join(os.path.dirname(chosen), f"{base} (atualizado {stamp}){ext}"), 2
+        while os.path.exists(out):  # never over a file that is already there (incl. the one chosen)
+            out, n = os.path.join(os.path.dirname(chosen), f"{base} (atualizado {stamp} {n}){ext}"), n + 1
+        try:
+            r = workbook.export_workbook(path, out)
         except Exception as e:
             return {"error": i18n.tr("Couldn't write the workbook: {e}", e=e)}
+        workbook.set_last_export(path, r["path"])
+        r["from"] = os.path.basename(chosen)
+        return r
 
     def efatura_set_code(self, path, item_id, code):
         item = self._ef_cache.get(path, {}).get(item_id)

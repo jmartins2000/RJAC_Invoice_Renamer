@@ -211,7 +211,8 @@ def read(path, overrides=None, saved=None, skip=(), progress=None):
             code, odd = _code_value(raw_code, by_label)
             if odd:
                 unknown_codes.append((n, odd))
-            docs.append({"row": n, "doc": doc, "code": code})
+            docs.append({"row": n, "doc": doc, "code": code,
+                         "code_cell": raw_code not in (None, "") and str(raw_code).strip() != ""})
             first = first or n
             last = n
         subtotals = _subtotals(wb_f[ws.title], ws, layout, max(h, (first or h) - 1))
@@ -290,19 +291,23 @@ def _wdb():
     db = efatura._db()
     db.execute("CREATE TABLE IF NOT EXISTS efatura_workbook (project TEXT PRIMARY KEY, original TEXT, "
                "copy TEXT, codes_json TEXT, imported_at TEXT)")
-    if "layouts_json" not in {r[1] for r in db.execute("PRAGMA table_info(efatura_workbook)")}:
+    cols = {r[1] for r in db.execute("PRAGMA table_info(efatura_workbook)")}
+    if "layouts_json" not in cols:
         db.execute("ALTER TABLE efatura_workbook ADD COLUMN layouts_json TEXT")
+    if "last_export" not in cols:  # the file the app last wrote for him (where to look next time)
+        db.execute("ALTER TABLE efatura_workbook ADD COLUMN last_export TEXT")
     return db
 
 
 def info(project):
     """The client's imported workbook, or None."""
     with history._lock:
-        r = _wdb().execute("SELECT original, copy, codes_json, imported_at FROM efatura_workbook WHERE project=?",
-                           (os.path.abspath(project),)).fetchone()
+        r = _wdb().execute("SELECT original, copy, codes_json, imported_at, last_export FROM efatura_workbook "
+                           "WHERE project=?", (os.path.abspath(project),)).fetchone()
     if not r:
         return None
     return {"original": r[0], "copy": r[1], "codes": json.loads(r[2] or "[]"), "imported_at": r[3],
+            "last_export": r[4] if r[4] and os.path.exists(r[4]) else None,
             "name": os.path.basename(r[0])}
 
 
@@ -357,6 +362,12 @@ def import_workbook(project, path, data=None, progress=None):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     kept = os.path.join(folder, f"{stamp} {os.path.basename(path)}")
     shutil.copy2(path, kept)
+    before = info(project)  # only the latest copy of the workbook is kept
+    if before and before["copy"] != kept and os.path.dirname(before["copy"]) == folder:
+        try:
+            os.remove(before["copy"])
+        except OSError:
+            pass
     layouts = {**saved_layouts(project), **_layouts_to_save(path, data)}  # before taking the lock
     with history._lock:
         db = _wdb()
@@ -367,6 +378,13 @@ def import_workbook(project, path, data=None, progress=None):
         db.commit()
     return {"report": report(data), "new": new, "documents": len(docs),
             "client_name": data["client_name"], "client_nif": data["client_nif"]}
+
+
+def set_last_export(project, path):
+    with history._lock:
+        db = _wdb()
+        db.execute("UPDATE efatura_workbook SET last_export=? WHERE project=?", (os.path.abspath(path), os.path.abspath(project)))
+        db.commit()
 
 
 def forget(project):
@@ -459,7 +477,9 @@ def _new_year_sheet(wb, template_ws, year, layout, first_row, last_row):
 
 
 def export_workbook(project, out_path):
-    """Writes the client's documents and codes into a copy of his workbook. Returns a summary."""
+    """Writes the client's documents and codes into a copy of his workbook (the one last imported:
+    import his current file first, see Api.efatura_export_workbook). Adds the documents that aren't
+    there and fills in codes only where the cell is empty. Returns a summary."""
     w = info(project)
     if not w or not os.path.exists(w["copy"]):
         raise ValueError(tr("This client has no workbook imported."))
@@ -498,7 +518,9 @@ def export_workbook(project, out_path):
             code = app_codes.get(key) or (1 if key in auto else None)
             if key in present:
                 d = present[key]
-                if code and code != d["code"] and layout["code_col"] is not None:
+                # A cell that already has a code (typed in Excel, e.g. documents renamed by hand) is never
+                # touched: the app only fills in the empty ones.
+                if code and not d.get("code_cell") and layout["code_col"] is not None:
                     ws.cell(row=d["row"], column=layout["code_col"] + 1, value=code)
                     summary["codes_changed"] += 1
                 continue
